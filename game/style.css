@@ -43,7 +43,11 @@ button{font-family:inherit;cursor:pointer}
 .hud-btn:hover{border-color:var(--teal);color:var(--teal)}
 
 #stage{position:relative;z-index:10;height:100vh;display:flex;flex-direction:column;
-  align-items:center;justify-content:center;padding:54px 16px 12px}
+  align-items:center;justify-content:center;padding:54px 16px 12px;overflow-y:auto}
+#stage>*{margin:auto 0}
+.shop-grid .card{width:128px;height:178px}
+#hand.crowded .card{width:118px;height:166px;margin:0 -16px}
+#hand.crowded .card .cart{height:44px;font-size:28px}
 
 /* ---- generic panels & buttons ---- */
 .panel{background:var(--panel);border:1px solid var(--edge);border-radius:18px;

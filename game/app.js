@@ -338,7 +338,7 @@ function genMap() {
       let best = 0, bd = 1e9;
       nxt.forEach((m, j) => { const d = Math.abs(m.col - node.col); if (d < bd) { bd = d; best = j; } });
       targets.add(best);
-      if (rng() < 0.55) targets.add(clamp(best + (rng() < 0.5 ? -1 : 1), 0, nxt.length - 1));
+      if (rng() < 0.85) targets.add(clamp(best + (rng() < 0.5 ? -1 : 1), 0, nxt.length - 1));
       if (r === 10) targets.clear(), targets.add(0);
       node.next = [...targets];
     });
@@ -429,7 +429,9 @@ function showTitle() {
   const cont = $('#btn-continue');
   if (cont) cont.onclick = () => {
     G = loadSave(); rng = mulberry32((G.seed ^ (G.depth * 7919 + G.deck.length)) >>> 0);
-    showMap();
+    // a node entered but not finished (reload mid-combat/shop/...) restarts
+    // its content instead of being skipped; the boss node included.
+    if (G.node && G.nodeDone === false) enterNode(G.node); else showMap();
   };
   $('#btn-how').onclick = showHelp;
 }
@@ -439,7 +441,8 @@ const NODE_ICON = { combat: '⚔️', elite: '💀', rest: '🛟', shop: '🐚',
 const NODE_NAME = { combat: 'Combat', elite: 'Elite', rest: 'Air Pocket (rest)', shop: 'Shell Market', event: 'Unknown', boss: 'The First Cartographer' };
 
 function showMap() {
-  screen = 'map'; C = null; selectedCard = -1;
+  screen = 'map'; C = null; selectedCard = -1; busy = false;
+  if (G) G.nodeDone = true;
   if (G.hp <= 0) return gameOver(false);
   const W = 560, H = Math.min(640, innerHeight - 90);
   const x = (col) => 70 + col * 140;
@@ -497,7 +500,7 @@ function openNodes() {
 }
 function enterNode(id) {
   const [r, i] = id.split(':').map(Number);
-  G.node = id; G.depth = r + 1;
+  G.node = id; G.depth = r + 1; G.nodeDone = false;
   G.stats.deepest = Math.max(G.stats.deepest, G.depth);
   if (!G.visited.includes(id)) G.visited.push(id);
   const type = G.map[r][i].type;
@@ -530,12 +533,12 @@ function showRest() {
   $('#rest-heal').onclick = () => { healPlayer(G, healAmt); sfx.gold(); toast(`+${healAmt} HP`); showMap(); };
   $('#rest-up').onclick = () => pickCardFromDeck('Choose a card to upgrade', (c) => !c.up, (c) => {
     c.up = true; toast(`Upgraded ${CARDS[c.id].name}+`); sfx.gold(); showMap();
-  });
+  }, showRest);
 }
 
 function shopStock() {
   const cards = sample(REWARD_POOL, 4).map((id) => ({
-    id, price: CARDS[id].rarity === 'rare' ? ri(140, 175) : CARDS[id].rarity === 'uncommon' ? ri(75, 105) : ri(45, 70),
+    id, price: CARDS[id].rarity === 'rare' ? ri(110, 140) : CARDS[id].rarity === 'uncommon' ? ri(60, 85) : ri(35, 55),
     sold: false,
   }));
   const relicLeft = Object.keys(RELICS).filter((id) => !hasRelic(id));
@@ -630,7 +633,9 @@ function showEvent() {
 }
 
 /* deck picker overlay (upgrade / remove) */
+let pickerCancel = null;
 function pickCardFromDeck(title, filter, onPick, onCancel) {
+  pickerCancel = () => { pickerCancel = null; if (onCancel) onCancel(); else showMap(); };
   const list = G.deck.map((c, i) => ({ c, i })).filter(({ c }) => filter(c));
   showOverlay(`<h2>${title}</h2>
     ${list.length ? `<div class="deck-grid">${list.map(({ c, i }) =>
@@ -639,9 +644,9 @@ function pickCardFromDeck(title, filter, onPick, onCancel) {
     <button class="big-btn ghost" id="pick-cancel" style="width:240px;margin:20px auto 0">Cancel</button>`);
   document.querySelectorAll('[data-pick]').forEach((el) => {
     el.style.cursor = 'pointer';
-    el.onclick = () => { hideOverlay(); onPick(G.deck[+el.dataset.pick], +el.dataset.pick); };
+    el.onclick = () => { pickerCancel = null; hideOverlay(); onPick(G.deck[+el.dataset.pick], +el.dataset.pick); };
   });
-  $('#pick-cancel').onclick = () => { hideOverlay(); if (onCancel) onCancel(); else showMap(); };
+  $('#pick-cancel').onclick = () => { hideOverlay(); if (pickerCancel) pickerCancel(); };
 }
 function showOverlay(html) { $('#overlay-card').innerHTML = `<div class="panel">${html}</div>`; $('#overlay').classList.remove('hidden'); }
 function hideOverlay() { $('#overlay').classList.add('hidden'); }
@@ -675,7 +680,8 @@ function encounterFor(type) {
   if (type === 'elite') return [pick(['kraken', 'warden'])];
   const act = G.depth <= 4 ? 0 : G.depth <= 8 ? 1 : 2;
   const pool = ACT_POOLS[act];
-  const n = G.depth === 1 ? 1 : (rng() < 0.45 ? 2 : rng() < 0.25 ? 3 : 1);
+  const n = G.depth === 1 ? 1 : G.depth < 5 ? (rng() < 0.4 ? 2 : 1)
+    : (rng() < 0.45 ? 2 : rng() < 0.3 ? 3 : 1);
   return Array.from({ length: n }, () => pick(pool));
 }
 function startCombat(type) {
@@ -784,7 +790,7 @@ function renderCombat(banner) {
         <div id="energy"><div class="orb"><b>${C.energy}</b><small>BREATH</small></div>
           <span style="color:var(--dim);font-size:11px;font-weight:700">of ${C.maxEnergy}</span></div>
       </div>
-      <div id="hand">${handHTML || '<p style="color:var(--dim);padding-bottom:60px">No cards in hand — end your turn (E).</p>'}</div>
+      <div id="hand" class="${C.hand.length > 6 ? 'crowded' : ''}">${handHTML || '<p style="color:var(--dim);padding-bottom:60px">No cards in hand — end your turn (E).</p>'}</div>
       <div style="display:flex;gap:12px;align-items:flex-end">
         <button id="endturn" ${busy || C.over ? 'disabled' : ''}>End Turn ⏎</button>
         <div class="pile"><div class="stack">${C.discard.length}</div>DISCARD</div>
@@ -795,7 +801,10 @@ function renderCombat(banner) {
     el.onclick = () => clickCard(+el.dataset.hand);
   });
   document.querySelectorAll('[data-enemy]').forEach((el) => {
-    el.onclick = () => { if (selectedCard >= 0) playCard(selectedCard, +el.dataset.enemy); };
+    el.onclick = () => {
+      const idx = +el.dataset.enemy;
+      if (selectedCard >= 0 && C.enemies[idx] && !C.enemies[idx].dead) playCard(selectedCard, idx);
+    };
   });
   $('#endturn').onclick = endTurn;
 }
@@ -842,6 +851,7 @@ function playCard(i, targetIdx) {
   if (!card) return;
   const def = CARDS[card.id];
   if (def.cost > C.energy) { toast('Not enough Breath 🫧'); return; }
+  if (needsTarget(card.id) && (targetIdx < 0 || !C.enemies[targetIdx] || C.enemies[targetIdx].dead)) return;
   const f = Object.assign({}, def.fx, card.up ? def.up : {});
   C.energy -= def.cost;
   C.hand.splice(i, 1);
@@ -902,7 +912,9 @@ async function endTurn() {
   C.discard.push(...C.hand); C.hand = [];
   renderCombat('— the deep moves —');
   await wait(480);
+  if (!C || C.over) return;   // abandoned mid-phase
   for (let i = 0; i < C.enemies.length; i++) {
+    if (!C) return;
     const e = C.enemies[i];
     if (e.dead) continue;
     // venom ticks at the start of the enemy's act
@@ -946,6 +958,7 @@ function endCombat(won) {
   const type = C.type;
   renderCombat(won ? '— the water stills —' : '— darkness —');
   setTimeout(() => {
+    if (!C) return;   // abandoned during the outro
     if (!won) return gameOver(false);
     G.stats.combats++;
     if (type === 'elite') G.stats.elites++;
@@ -1038,7 +1051,12 @@ function showHelp() {
 }
 document.addEventListener('keydown', (ev) => {
   const k = ev.key.toLowerCase();
-  if (k === 'escape') { hideOverlay(); if (selectedCard >= 0) { selectedCard = -1; renderCombat(''); } return; }
+  if (k === 'escape') {
+    hideOverlay();
+    if (pickerCancel) pickerCancel();
+    else if (selectedCard >= 0) { selectedCard = -1; renderCombat(''); }
+    return;
+  }
   if (!$('#overlay').classList.contains('hidden')) return;
   if (k === 'd' && G && screen !== 'title') return showDeck();
   if (k === '?' || k === 'h') return showHelp();
@@ -1059,10 +1077,16 @@ $('#btn-abandon').onclick = () => {
     <p style="color:var(--dim);line-height:1.6">Maren surfaces empty-handed. The run and its save are lost.</p>
     <button class="big-btn" id="ab-yes" style="margin-top:18px">Abandon run</button>
     <button class="big-btn ghost" id="ab-no">Keep diving</button>`);
-  $('#ab-yes').onclick = () => { hideOverlay(); G.over = true; clearSave(); showTitle(); };
+  $('#ab-yes').onclick = () => {
+    hideOverlay(); G.over = true; clearSave();
+    C = null; busy = false; selectedCard = -1;   // kill any pending combat timers' effect
+    showTitle();
+  };
   $('#ab-no').onclick = hideOverlay;
 };
-$('#overlay').addEventListener('click', (ev) => { if (ev.target.id === 'overlay') hideOverlay(); });
+$('#overlay').addEventListener('click', (ev) => {
+  if (ev.target.id === 'overlay') { hideOverlay(); if (pickerCancel) pickerCancel(); }
+});
 
 function makeBackdrop() {
   const b = $('#bubbles'), p = $('#plankton');
